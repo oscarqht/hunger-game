@@ -4,10 +4,10 @@ A last-player-standing minigame for [Paper](https://papermc.io/downloads/paper).
 
 **Use a dedicated game world and back it up first. Starting a countdown permanently clears contestants’ inventories, including armor and offhand.**
 
-## Install 1.3.6
+## Install 1.3.9
 
 1. Stop the server. Use Paper 26.3 build 273 with Java 25 for the verified build target.
-2. Download [HungerGame.jar](https://github.com/oscarqht/hunger-game/releases/download/v1.3.6/HungerGame.jar) into `plugins/`. Replace any previous copy, including a JAR named `MinecraftAILastPlayerStanding.jar`; do not install both. For Bedrock, configure [Geyser and Floodgate](https://geysermc.org/wiki/) on the server. Java-only servers do not need them.
+2. Download [HungerGame.jar](https://github.com/oscarqht/hunger-game/releases/download/v1.3.9/HungerGame.jar) into `plugins/`. Replace any previous copy, including a JAR named `MinecraftAILastPlayerStanding.jar`; do not install both. For Bedrock, configure [Geyser and Floodgate](https://geysermc.org/wiki/) on the server. Java-only servers do not need them.
 3. In the working directory where you start Paper (normally beside `server.properties`), opt in the primary world. Replace `world` below with the exact primary world name, normally `level-name` from `server.properties`. **Do not add a trailing newline.**
 
    ```sh
@@ -20,7 +20,20 @@ A last-player-standing minigame for [Paper](https://papermc.io/downloads/paper).
 
 - The lobby has PvP off. All eligible players must ready up. A five-second countdown moves contestants to distinct safe starts near spawn; if there aren't enough safe starts, the lobby reopens without clearing gear.
 - At **Go!**, the world clock resets to noon and PvP switches on. Eliminated players and late joiners spectate; leaving a live round counts as a forfeit.
+- At **Go!**, a particle-only fire ring starts at a radius of 150 blocks around X=0, Z=0 and shrinks by one block every 10 seconds by default. Flames appear over land, water, and in caves without changing blocks. Contestants outside the ring take one heart of zone damage per second; spectators are unaffected. If multiple contestants remain when the ring closes (25:00 by default), the round ends in a draw.
 - The last survivor wins. The lobby resets, PvP turns off, and everyone must ready up again. A server restart ends the current round.
+
+### Optional fire ring settings
+
+Create `.mcai-hunger-game-settings.properties` inside the selected world folder (not beside `server.properties`). Use exactly these three lines, in order, with LF line endings:
+
+```properties
+schemaVersion=1
+radius=150
+secondsPerBlock=10
+```
+
+The radius must be 1–150 blocks, the interval must be a positive whole number of seconds, and their product must not exceed 1,500 seconds. The plugin reads the file at the start of each countdown, so edits apply to the next round without restarting. Missing or invalid settings use the defaults shown above.
 
 ### Optional camera and bots
 
@@ -34,4 +47,4 @@ Put JDK 25’s `java`, `javac` and `jar` on `PATH`. Start a disposable Paper 26.
 sh build.sh /path/to/paper/libraries /path/to/floodgate-spigot.jar
 ```
 
-The script compiles the plugin, runs `BedrockFormsTest` with assertions enabled, and writes `build/HungerGame.jar`. No Minecraft world, server credentials or third-party JARs are stored in this repository.
+The script compiles the plugin, runs `BedrockFormsTest` and `FireRingTest` with assertions enabled, and writes `build/HungerGame.jar`. No Minecraft world, server credentials or third-party JARs are stored in this repository.

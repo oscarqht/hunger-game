@@ -10,8 +10,9 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp=$(find "$libs" -name '*.jar' | LC_ALL=C sort -r | paste -sd : -)
 mkdir "$tmp/classes" "$tmp/tests"
 "${JAVAC:-javac}" --release 21 -proc:none -cp "$cp:$floodgate" -d "$tmp/classes" "$root"/src/main/java/mcai/extensions/*.java
-"${JAVAC:-javac}" --release 21 -proc:none -cp "$tmp/classes:$cp:$floodgate" -d "$tmp/tests" "$root/src/test/java/mcai/extensions/BedrockFormsTest.java"
+"${JAVAC:-javac}" --release 21 -proc:none -cp "$tmp/classes:$cp:$floodgate" -d "$tmp/tests" "$root"/src/test/java/mcai/extensions/*.java
 "${JAVA:-java}" -ea -cp "$tmp/classes:$tmp/tests:$cp:$floodgate" mcai.extensions.BedrockFormsTest
+"${JAVA:-java}" -ea -cp "$tmp/classes:$tmp/tests:$cp:$floodgate" mcai.extensions.FireRingTest
 mkdir -p "$root/build"
 "${JAR:-jar}" --create --date=2026-01-01T00:00:00Z --file "$root/build/HungerGame.jar" -C "$tmp/classes" . -C "$root/src/main/resources" plugin.yml
 printf '%s\n' 'Tests passed. Built build/HungerGame.jar'

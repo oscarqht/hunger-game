@@ -60,12 +60,14 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     private NamespacedKey lastStart;
     private CameraGuard cameras;
     private World primary;
+    private Path primarySave;
     private Path botRoster;
     private Set<String> botNames = Set.of();
     private boolean rosterUnavailable;
     private BedrockForms bedrock;
     private Phase phase = Phase.LOBBY;
     private BukkitTask countdown;
+    private FireRing fireRing;
     private boolean placing;
     private boolean lobbyRefreshQueued;
     private int seconds;
@@ -91,6 +93,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
                     getServer().getOnlinePlayers().forEach(cameras::sync);
                     if (!refreshBotNames()) return;
                     primary = candidate;
+                    primarySave = Path.of(candidate.getName());
                     setPvp(false);
                     Files.writeString(Path.of(".mcai-last-player-standing-ready"), "ready\n");
                 }
@@ -143,6 +146,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent event) {
         World world = event.getWorld();
+        if (world == primary && phase != Phase.LOBBY) reopenLobby("Round ended: the island unloaded.");
         Boolean previous = previousPvp.remove(world);
         if (previous != null) world.setGameRule(GameRules.PVP, previous);
     }
@@ -305,6 +309,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             placing = false;
         }
         if (bedrock != null) bedrock.clear();
+        FireRingRules rules = FireRingRules.load(primarySave, getLogger());
         phase = Phase.COUNTDOWN;
         ready.clear();
         for (int i = 0; i < players.size(); i++) {
@@ -322,6 +327,9 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             player.setVelocity(new Vector());
             player.setFallDistance(0);
         }
+        String ringSummary = "Fire ring: " + rules.radius() + " blocks, shrinks every " + rules.secondsPerBlock()
+            + "s, closes at " + rules.durationText() + ".";
+        for (Player player : getServer().getOnlinePlayers()) if (scoped(player)) player.sendMessage(Component.text(ringSummary));
         seconds = 5;
         cue(Integer.toString(seconds), false);
         countdown = getServer().getScheduler().runTaskTimer(this, () -> {
@@ -332,6 +340,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
                 primary.setTime(NOON);
                 setPvp(true);
                 cue("Go!", true);
+                fireRing = new FireRing(this, primary, alive, rules, () -> finishLiveRound(rules));
             }
         }, 20L, 20L);
     }
@@ -377,12 +386,18 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
         // Paper applies a rewritten move destination via a teleport. Allow the anchor,
         // including its new look direction, but never allow a different position.
         Location anchor = anchors.get(event.getPlayer().getUniqueId());
-        if (anchor != null && !samePosition(anchor, event.getTo())) event.setCancelled(true);
+        if ((anchor != null && !samePosition(anchor, event.getTo()))
+            || blocksLiveTravel(event.getPlayer(), event.getTo())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPortal(PlayerPortalEvent event) {
-        if (frozen(event.getPlayer())) event.setCancelled(true);
+        if (frozen(event.getPlayer()) || blocksLiveTravel(event.getPlayer(), event.getTo())) event.setCancelled(true);
+    }
+
+    private boolean blocksLiveTravel(Player player, Location to) {
+        return phase == Phase.LIVE && alive.contains(player.getUniqueId())
+            && (to == null || to.getWorld() != primary);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -408,7 +423,18 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
         }
     }
 
+    private void finishLiveRound(FireRingRules rules) {
+        if (alive.size() > 1) reopenLobby("Draw! Multiple contestants survived " + rules.durationText() + ".");
+        else finishIfReady();
+    }
+
+    private void stopFireRing() {
+        if (fireRing != null) fireRing.stop();
+        fireRing = null;
+    }
+
     private void reopenLobby(String message) {
+        stopFireRing();
         stopCountdown();
         if (bedrock != null) bedrock.clear();
         phase = Phase.LOBBY;
@@ -456,7 +482,12 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
         if (bedrock != null && FORM_CHANNEL.equals(event.getChannel()) && scoped(event.getPlayer())) refreshLobbyNextTick();
     }
 
-    @EventHandler public void onWorldChange(PlayerChangedWorldEvent event) { entered(event.getPlayer()); }
+    @EventHandler public void onWorldChange(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        // Some world changes (e.g. another plugin bypassing teleport events) cannot be cancelled.
+        if (blocksLiveTravel(player, player.getLocation()) && player.teleport(primary.getSpawnLocation())) return;
+        entered(player);
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onModeChange(PlayerGameModeChangeEvent event) {
@@ -506,6 +537,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     }
 
     @Override public void onDisable() {
+        stopFireRing();
         if (bedrock != null) bedrock.clear();
         stopCountdown();
         if (previousMode != null) getServer().getOnlinePlayers().forEach(this::restore);
