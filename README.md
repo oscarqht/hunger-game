@@ -1,0 +1,37 @@
+# Hunger Game
+
+A last-player-standing minigame for [Paper](https://papermc.io/downloads/paper). Java players ready up in chat; Bedrock players using Geyser and Floodgate get a native Ready button. No dashboard or bot software is required.
+
+**Use a dedicated game world and back it up first. Starting a countdown permanently clears contestants’ inventories, including armor and offhand.**
+
+## Install 1.3.6
+
+1. Stop the server. Use Paper 26.3 build 273 with Java 25 for the verified build target.
+2. Download [HungerGame.jar](https://github.com/oscarqht/hunger-game/releases/download/v1.3.6/HungerGame.jar) into `plugins/`. Replace any previous copy, including a JAR named `MinecraftAILastPlayerStanding.jar`; do not install both. For Bedrock, configure [Geyser and Floodgate](https://geysermc.org/wiki/) on the server. Java-only servers do not need them.
+3. In the working directory where you start Paper (normally beside `server.properties`), opt in the primary world. Replace `world` below with the exact primary world name, normally `level-name` from `server.properties`. **Do not add a trailing newline.**
+
+   ```sh
+   printf '%s' 'world' > .mcai-last-player-standing
+   ```
+
+4. Start Paper. Join the selected world with two Survival or Adventure players. Use `/hungergame ready` or click **Ready**. `/hungergame` reopens the prompt, `/hungergame unready` withdraws readiness before the roster locks, and `/laststand` is an alias. If the marker is missing or does not match the primary world, the game stays inactive. The marker selects a world by name: remove or update it before replacing the save.
+
+## Round rules
+
+- The lobby has PvP off. All eligible players must ready up. A five-second countdown moves contestants to distinct safe starts near spawn; if there aren't enough safe starts, the lobby reopens without clearing gear.
+- At **Go!**, the world clock resets to noon and PvP switches on. Eliminated players and late joiners spectate; leaving a live round counts as a forfeit.
+- The last survivor wins. The lobby resets, PvP turns off, and everyone must ready up again. A server restart ends the current round.
+
+### Optional camera and bots
+
+`MCAI_Cam` and `MCAI_Camera` are reserved spectator camera names. For another camera name or to exclude bots, create `.mcai-last-player-standing-roster` beside the world marker. Put the camera account on line one and, optionally, a path to a bot roster on line two. Relative paths are resolved from the server working directory. A roster such as `[{"name":"ExampleBot"}]` is enough. Omit the roster file setting for a human-only game; if you configure a roster, it must be readable at startup and before rounds.
+
+## Build and test
+
+Put JDK 25’s `java`, `javac` and `jar` on `PATH`. Start a disposable Paper 26.3 build 273 server once to populate its `libraries/` tree. Download the [Floodgate Spigot JAR](https://geysermc.org/download?project=floodgate) (2.2.x; verified with 2.2.5 build 141). Floodgate is needed to compile and test the Bedrock forms but is not bundled in the plugin.
+
+```sh
+sh build.sh /path/to/paper/libraries /path/to/floodgate-spigot.jar
+```
+
+The script compiles the plugin, runs `BedrockFormsTest` with assertions enabled, and writes `build/HungerGame.jar`. No Minecraft world, server credentials or third-party JARs are stored in this repository.

@@ -1,0 +1,13 @@
+name: HungerGame
+prefix: Hunger Game
+description: Hunger Game
+provides: [MinecraftAILastPlayerStanding]
+version: '1.3.6'
+main: mcai.extensions.LastPlayerStanding
+api-version: '1.21'
+softdepend: [floodgate]
+commands:
+  hungergame:
+    aliases: [laststand]
+    description: Ready up or unready for the next Hunger Game round
+    usage: /hungergame [ready|unready]
