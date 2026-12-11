@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Server;
@@ -14,7 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
-/** Main-thread, particle-only hazard for a single live round. */
+/** Main-thread, terrain-preserving hazard for a single live round. */
 final class FireRing {
     private static final double DAMAGE = 2.0;
 
@@ -29,19 +30,20 @@ final class FireRing {
     private final BukkitTask task;
     private long lastDamageSecond;
 
-    FireRing(JavaPlugin plugin, World world, Set<UUID> alive, FireRingRules rules, Runnable timeout) {
+    FireRing(JavaPlugin plugin, World world, Set<UUID> alive, FireRingRules rules, Predicate<UUID> isBedrock, Runnable timeout) {
         server = plugin.getServer();
         this.world = world;
         this.alive = alive;
         this.rules = rules;
         this.timeout = timeout;
-        visuals = new FireRingVisuals(world);
+        visuals = new FireRingVisuals(plugin, world, isBedrock);
         visuals.render(rules.radius());
         task = server.getScheduler().runTaskTimer(plugin, this::update, 5L, 5L);
     }
 
     void stop() {
         task.cancel();
+        visuals.stop();
     }
 
     static boolean outside(double x, double z, int radius) {

@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -18,18 +19,23 @@ import net.kyori.adventure.title.Title;
 import org.bukkit.GameMode;
 import org.bukkit.GameRules;
 import org.bukkit.Location;
-import org.bukkit.Sound;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.block.Chest;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityMountEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -49,7 +55,7 @@ import org.bukkit.util.Vector;
 public final class LastPlayerStanding extends JavaPlugin implements Listener {
     private static final String FORM_CHANNEL = "floodgate:form";
     private static final long NOON = 6000L;
-    private enum Phase { LOBBY, COUNTDOWN, LIVE }
+    private enum Phase { LOBBY, COUNTDOWN, LIVE, RESETTING }
 
     private final Map<UUID, Location> anchors = new HashMap<>();
     private final Set<UUID> ready = new HashSet<>();
@@ -68,11 +74,17 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     private Phase phase = Phase.LOBBY;
     private BukkitTask countdown;
     private FireRing fireRing;
+    private RoundLoot loot;
+    private ArenaRollback arena;
+    private BukkitTask resetTask;
+    private String roundResult;
     private boolean placing;
     private boolean lobbyRefreshQueued;
     private int seconds;
 
     @Override public void onEnable() {
+        loot = new RoundLoot(new NamespacedKey(this, "match_loot"));
+        arena = new ArenaRollback(loot);
         // These keys live in existing player saves and must survive the plugin rename.
         previousMode = NamespacedKey.fromString("minecraftailastplayerstanding:previous_mode");
         lastStart = NamespacedKey.fromString("minecraftailastplayerstanding:last_start_column");
@@ -107,6 +119,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             });
         }
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(arena, this);
         getServer().getOnlinePlayers().forEach(this::entered);
     }
 
@@ -146,7 +159,13 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent event) {
         World world = event.getWorld();
-        if (world == primary && phase != Phase.LOBBY) reopenLobby("Round ended: the island unloaded.");
+        if (world == primary && phase != Phase.LOBBY) {
+            if (phase != Phase.RESETTING) reopenLobby("Round ended: the island unloaded.");
+            if (phase == Phase.RESETTING) {
+                arena.restore(Integer.MAX_VALUE);
+                completeReset();
+            }
+        }
         Boolean previous = previousPvp.remove(world);
         if (previous != null) world.setGameRule(GameRules.PVP, previous);
     }
@@ -260,6 +279,8 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     private void lobbyAction(CommandSender sender, String action) {
         if (!(sender instanceof Player player) || !scoped(player)) {
             sender.sendMessage(Component.text("Hunger Game is only available to players in the approved save."));
+        } else if (phase == Phase.RESETTING) {
+            player.sendMessage(Component.text("The arena is resetting. You can ready up once it finishes."));
         } else if (phase != Phase.LOBBY) {
             player.sendMessage(Component.text("The roster is locked. You can ready up in the next lobby."));
         } else if (!refreshBotNames()) {
@@ -285,7 +306,9 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             if (last == null && player.getWorld() == primary) last = RoundSpawns.column(player.getLocation());
             return last;
         }).toList();
-        List<Location> starts = RoundSpawns.find(primary, previous);
+        FireRingRules rules = FireRingRules.load(primarySave, getLogger());
+        List<Location> candidates = RoundSpawns.candidates(primary, rules.radius());
+        List<Location> starts = RoundSpawns.assign(candidates, previous);
         if (starts.size() != players.size()) {
             reopenLobby("Not enough safe spawn spots near the island spawn. The round did not start.");
             return;
@@ -309,8 +332,8 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             placing = false;
         }
         if (bedrock != null) bedrock.clear();
-        FireRingRules rules = FireRingRules.load(primarySave, getLogger());
         phase = Phase.COUNTDOWN;
+        arena.begin(primary, rules.radius());
         ready.clear();
         for (int i = 0; i < players.size(); i++) {
             Player player = players.get(i);
@@ -327,6 +350,7 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             player.setVelocity(new Vector());
             player.setFallDistance(0);
         }
+        loot.scatter(candidates, starts);
         String ringSummary = "Fire ring: " + rules.radius() + " blocks, shrinks every " + rules.secondsPerBlock()
             + "s, closes at " + rules.durationText() + ".";
         for (Player player : getServer().getOnlinePlayers()) if (scoped(player)) player.sendMessage(Component.text(ringSummary));
@@ -336,11 +360,19 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
             if (--seconds > 0) cue(Integer.toString(seconds), false);
             else {
                 stopCountdown();
+                for (UUID id : alive) {
+                    Player player = getServer().getPlayer(id);
+                    if (player != null && !player.isDead() && eligible(player)) {
+                        player.setHealth(player.getAttribute(Attribute.MAX_HEALTH).getValue());
+                        player.setFoodLevel(20);
+                    }
+                }
                 phase = Phase.LIVE;
                 primary.setTime(NOON);
                 setPvp(true);
                 cue("Go!", true);
-                fireRing = new FireRing(this, primary, alive, rules, () -> finishLiveRound(rules));
+                fireRing = new FireRing(this, primary, alive, rules,
+                    id -> bedrock != null && bedrock.isBedrock(id), () -> finishLiveRound(rules));
             }
         }, 20L, 20L);
     }
@@ -408,13 +440,27 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player) || !scoped(player)) return;
-        if (frozen(player) || (event.getDamageSource().getCausingEntity() instanceof Player attacker
+        if ((phase == Phase.RESETTING && arena.inside(player.getLocation().getBlock())) || frozen(player) || (event.getDamageSource().getCausingEntity() instanceof Player attacker
             && !attacker.equals(player) && (phase != Phase.LIVE || !alive.contains(attacker.getUniqueId())
                 || !alive.contains(player.getUniqueId()) || alive.size() < 2))) event.setCancelled(true);
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onChestPlace(BlockPlaceEvent event) {
+        // Keep existing/player-built chests from merging with a temporary chest.
+        var block = event.getBlockPlaced();
+        if (block.getType() == Material.CHEST && loot.nextToMatchChest(block)) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onChestOpen(InventoryOpenEvent event) {
+        if (phase == Phase.COUNTDOWN && event.getInventory().getHolder() instanceof Chest chest && loot.owns(chest)) {
+            event.setCancelled(true);
+        }
+    }
+
     private void finishIfReady() {
-        if (phase == Phase.LOBBY || alive.size() > 1) return;
+        if ((phase != Phase.COUNTDOWN && phase != Phase.LIVE) || alive.size() > 1) return;
         if (phase == Phase.COUNTDOWN) {
             reopenLobby("Countdown cancelled: fewer than two contestants remain.");
         } else {
@@ -437,16 +483,44 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
         stopFireRing();
         stopCountdown();
         if (bedrock != null) bedrock.clear();
-        phase = Phase.LOBBY;
+        phase = Phase.RESETTING;
+        roundResult = message;
         ready.clear();
         alive.clear();
-        waiting.clear();
         setPvp(false);
+        arena.finish();
+        loot.clear();
+        if (!arena.pending()) {
+            arena.restore(0);
+            completeReset();
+            return;
+        }
+        broadcast(Component.text("Resetting the Hunger Game arena…"));
+        resetTask = getServer().getScheduler().runTaskTimer(this, () -> {
+            try {
+                if (!arena.restore(ArenaRollback.BATCH)) return;
+            } catch (RuntimeException e) {
+                resetTask.cancel();
+                resetTask = null;
+                getLogger().log(Level.SEVERE, "Could not reset the Hunger Game arena; new rounds remain paused", e);
+                broadcast(Component.text("The arena could not be reset. New rounds are paused."));
+                return;
+            }
+            completeReset();
+        }, 1L, 1L);
+    }
+
+    private void completeReset() {
+        if (resetTask != null) resetTask.cancel();
+        resetTask = null;
+        phase = Phase.LOBBY;
+        waiting.clear();
         for (Player player : getServer().getOnlinePlayers()) {
             if (scoped(player)) player.clearTitle();
             restore(player);
         }
-        broadcast(Component.text(message));
+        broadcast(Component.text(roundResult));
+        roundResult = null;
         refreshLobbyNextTick();
     }
 
@@ -538,6 +612,12 @@ public final class LastPlayerStanding extends JavaPlugin implements Listener {
 
     @Override public void onDisable() {
         stopFireRing();
+        if (resetTask != null) resetTask.cancel();
+        if (arena != null) {
+            arena.finish();
+            arena.restore(Integer.MAX_VALUE);
+        }
+        if (loot != null) loot.clear();
         if (bedrock != null) bedrock.clear();
         stopCountdown();
         if (previousMode != null) getServer().getOnlinePlayers().forEach(this::restore);
